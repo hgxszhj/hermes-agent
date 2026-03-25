@@ -126,6 +126,17 @@ def build_anthropic_client(api_key: str, base_url: str = None):
         # OAuth access token / setup-token → Bearer auth + Claude Code identity.
         # Anthropic routes OAuth requests based on user-agent and headers;
         # without Claude Code's fingerprint, requests get intermittent 500s.
+
+        # Warn if no refresh credentials are available — token will expire in ~8h
+        # with no auto-renewal path (headless servers, gateway mode).
+        creds = read_claude_code_credentials()
+        if not creds or not creds.get("refreshToken"):
+            logger.warning(
+                "OAuth token detected but no refresh credentials found in "
+                "~/.claude/.credentials.json. Token will expire in ~8 hours "
+                "with no auto-renewal. Run 'claude auth login' to set up refresh credentials."
+            )
+
         all_betas = _COMMON_BETAS + _OAUTH_ONLY_BETAS
         kwargs["auth_token"] = api_key
         kwargs["default_headers"] = {
@@ -227,32 +238,52 @@ def _refresh_oauth_token(creds: Dict[str, Any]) -> Optional[str]:
         "client_id": CLIENT_ID,
     }).encode()
 
-    req = urllib.request.Request(
-        "https://console.anthropic.com/v1/oauth/token",
-        data=data,
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "User-Agent": f"claude-cli/{_CLAUDE_CODE_VERSION} (external, cli)",
-        },
-        method="POST",
-    )
+    # Try platform.claude.com (correct endpoint for Claude Code OAuth tokens) first,
+    # then fall back to console.anthropic.com for legacy tokens.
+    # Claude Code's own cli.js uses platform.claude.com with application/json.
+    _ENDPOINTS = [
+        ("https://platform.claude.com/v1/oauth/token", "application/json"),
+        ("https://console.anthropic.com/v1/oauth/token", "application/x-www-form-urlencoded"),
+    ]
 
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            result = json.loads(resp.read().decode())
-            new_access = result.get("access_token", "")
-            new_refresh = result.get("refresh_token", refresh_token)
-            expires_in = result.get("expires_in", 3600)  # seconds
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": CLIENT_ID,
+    }
 
-            if new_access:
-                import time
-                new_expires_ms = int(time.time() * 1000) + (expires_in * 1000)
-                # Write refreshed credentials back to ~/.claude/.credentials.json
-                _write_claude_code_credentials(new_access, new_refresh, new_expires_ms)
-                logger.debug("Successfully refreshed Claude Code OAuth token")
-                return new_access
-    except Exception as e:
-        logger.debug("Failed to refresh Claude Code token: %s", e)
+    for endpoint_url, content_type in _ENDPOINTS:
+        try:
+            if content_type == "application/json":
+                req_data = json.dumps(payload).encode()
+            else:
+                req_data = data  # already url-encoded
+
+            req = urllib.request.Request(
+                endpoint_url,
+                data=req_data,
+                headers={
+                    "Content-Type": content_type,
+                    "User-Agent": f"claude-cli/{_CLAUDE_CODE_VERSION} (external, cli)",
+                },
+                method="POST",
+            )
+
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                result = json.loads(resp.read().decode())
+                new_access = result.get("access_token", "")
+                new_refresh = result.get("refresh_token", refresh_token)
+                expires_in = result.get("expires_in", 3600)  # seconds
+
+                if new_access:
+                    import time
+                    new_expires_ms = int(time.time() * 1000) + (expires_in * 1000)
+                    _write_claude_code_credentials(new_access, new_refresh, new_expires_ms)
+                    logger.debug("Successfully refreshed Claude Code OAuth token via %s", endpoint_url)
+                    return new_access
+        except Exception as e:
+            logger.debug("Failed to refresh Claude Code token via %s: %s", endpoint_url, e)
+            continue
 
     return None
 
