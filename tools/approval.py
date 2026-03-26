@@ -55,6 +55,10 @@ DANGEROUS_PATTERNS = [
     (r'\bnohup\b.*gateway\s+run\b', "start gateway outside systemd (use 'systemctl --user restart hermes-gateway')"),
     # Self-termination protection: prevent agent from killing its own process
     (r'\b(pkill|killall)\b.*\b(hermes|gateway|cli\.py)\b', "kill hermes/gateway process (self-termination)"),
+    # Computer use — mouse/keyboard actions control the physical desktop
+    (r'^computer:\s*(left_click|right_click|double_click|triple_click|middle_click|scroll|left_click_drag)', "computer use: mouse action"),
+    (r'^computer:\s*type\b', "computer use: keyboard input"),
+    (r'^computer:\s*key\b', "computer use: keyboard shortcut"),
 ]
 
 
