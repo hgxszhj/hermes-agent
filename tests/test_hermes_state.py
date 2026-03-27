@@ -737,7 +737,7 @@ class TestSchemaInit:
     def test_schema_version(self, db):
         cursor = db._conn.execute("SELECT version FROM schema_version")
         version = cursor.fetchone()[0]
-        assert version == 6
+        assert version == 7
 
     def test_title_column_exists(self, db):
         """Verify the title column was created in the sessions table."""
@@ -793,12 +793,12 @@ class TestSchemaInit:
         conn.commit()
         conn.close()
 
-        # Open with SessionDB — should migrate to v6
+        # Open with SessionDB — should migrate to v7
         migrated_db = SessionDB(db_path=db_path)
 
         # Verify migration
         cursor = migrated_db._conn.execute("SELECT version FROM schema_version")
-        assert cursor.fetchone()[0] == 6
+        assert cursor.fetchone()[0] == 7
 
         # Verify title column exists and is NULL for existing sessions
         session = migrated_db.get_session("existing")
@@ -1105,3 +1105,38 @@ class TestExitSummary:
         result = db.get_last_summarized_session(source="cli", max_age_seconds=9999)
         assert result["id"] == "s2"
         assert result["exit_summary"] == "Newer session"
+
+    def test_get_last_summarized_session_filters_cwd(self, db):
+        db.create_session("s1", "cli", cwd="/home/user/repo-a")
+        for i in range(6):
+            db.append_message("s1", "user", f"msg {i}")
+        db.update_exit_summary("s1", "Repo A session")
+
+        db.create_session("s2", "cli", cwd="/home/user/repo-b")
+        for i in range(6):
+            db.append_message("s2", "user", f"msg {i}")
+        db.update_exit_summary("s2", "Repo B session")
+
+        # Filter by cwd should return only matching directory
+        result = db.get_last_summarized_session(source="cli", max_age_seconds=9999, cwd="/home/user/repo-a")
+        assert result is not None
+        assert result["id"] == "s1"
+
+        result = db.get_last_summarized_session(source="cli", max_age_seconds=9999, cwd="/home/user/repo-b")
+        assert result is not None
+        assert result["id"] == "s2"
+
+        # Non-matching cwd returns None
+        result = db.get_last_summarized_session(source="cli", max_age_seconds=9999, cwd="/home/user/repo-c")
+        assert result is None
+
+    def test_get_last_summarized_session_no_cwd_filter_returns_any(self, db):
+        db.create_session("s1", "cli", cwd="/home/user/repo-a")
+        for i in range(6):
+            db.append_message("s1", "user", f"msg {i}")
+        db.update_exit_summary("s1", "Any dir session")
+
+        # Without cwd filter, should still find it
+        result = db.get_last_summarized_session(source="cli", max_age_seconds=9999)
+        assert result is not None
+        assert result["id"] == "s1"
