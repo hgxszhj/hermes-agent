@@ -318,6 +318,7 @@ DEFAULT_CONFIG = {
     "stt": {
         "enabled": True,
         "provider": "local",  # "local" (free, faster-whisper) | "groq" | "openai" (Whisper API)
+        "device": "auto",     # "auto" | "cpu" | "cuda" — device for local faster-whisper
         "local": {
             "model": "base",  # tiny, base, small, medium, large-v3
         },
