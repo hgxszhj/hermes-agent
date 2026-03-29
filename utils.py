@@ -9,6 +9,16 @@ from typing import Any, Union
 import yaml
 
 
+def env_var_is_truthy(name: str, default: str = "") -> bool:
+    """Return True when an env var is set to a truthy opt-in value."""
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def env_var_is_not_false(name: str, default: str = "") -> bool:
+    """Return True unless an env var is explicitly set to a false-like value."""
+    return os.getenv(name, default).strip().lower() not in {"0", "false", "no", "off"}
+
+
 def atomic_json_write(
     path: Union[str, Path],
     data: Any,

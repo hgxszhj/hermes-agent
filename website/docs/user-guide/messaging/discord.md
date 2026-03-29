@@ -253,6 +253,9 @@ DISCORD_ALLOWED_USERS=284102345871466496
 
 # Optional: channels where bot responds without @mention (comma-separated channel IDs)
 # DISCORD_FREE_RESPONSE_CHANNELS=1234567890,9876543210
+
+# Optional: generate model-based titles before creating auto-threads (default: false)
+# DISCORD_GENERATE_THREAD_TITLES=true
 ```
 
 Optional behavior settings in `~/.hermes/config.yaml`:
@@ -260,11 +263,15 @@ Optional behavior settings in `~/.hermes/config.yaml`:
 ```yaml
 discord:
   require_mention: true
+  auto_thread: true
+  generate_thread_titles: false
 
 group_sessions_per_user: true
 ```
 
 - `discord.require_mention: true` keeps Hermes quiet in normal server traffic unless mentioned
+- `discord.auto_thread: true` creates a new Discord thread for each qualifying channel mention
+- `discord.generate_thread_titles: true` uses Hermes' auxiliary title generator before creating those auto-threads
 - `group_sessions_per_user: true` keeps each participant's context isolated inside shared channels and threads
 
 ### Start the Gateway
