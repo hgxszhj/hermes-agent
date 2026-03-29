@@ -59,6 +59,7 @@ _API_KEY_PROVIDER_AUX_MODELS: Dict[str, str] = {
     "minimax": "MiniMax-M2.7-highspeed",
     "minimax-cn": "MiniMax-M2.7-highspeed",
     "anthropic": "claude-haiku-4-5-20251001",
+    "vertex-ai": "claude-haiku-4-5-20251001",
     "ai-gateway": "google/gemini-3-flash",
     "opencode-zen": "gemini-3-flash",
     "opencode-go": "glm-5",
@@ -512,6 +513,8 @@ def _resolve_api_key_provider() -> Tuple[Optional[OpenAI], Optional[str]]:
             continue
         if provider_id == "anthropic":
             return _try_anthropic()
+        if provider_id == "vertex-ai":
+            return _try_vertex()
 
         creds = resolve_api_key_provider_credentials(provider_id)
         api_key = str(creds.get("api_key", "")).strip()
@@ -660,6 +663,23 @@ def _try_codex() -> Tuple[Optional[Any], Optional[str]]:
     logger.debug("Auxiliary client: Codex OAuth (%s via Responses API)", _CODEX_AUX_MODEL)
     real_client = OpenAI(api_key=codex_token, base_url=_CODEX_AUX_BASE_URL)
     return CodexAuxiliaryClient(real_client, _CODEX_AUX_MODEL), _CODEX_AUX_MODEL
+
+
+def _try_vertex() -> Tuple[Optional[Any], Optional[str]]:
+    """Try to build a Vertex AI auxiliary client (Claude via GCP)."""
+    try:
+        from agent.anthropic_adapter import build_vertex_client, resolve_vertex_credentials
+    except ImportError:
+        return None, None
+
+    project, region = resolve_vertex_credentials()
+    if not project:
+        return None, None
+
+    model = _API_KEY_PROVIDER_AUX_MODELS.get("vertex-ai", "claude-haiku-4-5-20251001")
+    logger.debug("Auxiliary client: Vertex AI (%s) project=%s region=%s", model, project, region)
+    real_client = build_vertex_client(project, region)
+    return AnthropicAuxiliaryClient(real_client, model, "", ""), model
 
 
 def _try_anthropic() -> Tuple[Optional[Any], Optional[str]]:
@@ -937,6 +957,14 @@ def resolve_provider_client(
             client, default_model = _try_anthropic()
             if client is None:
                 logger.warning("resolve_provider_client: anthropic requested but no Anthropic credentials found")
+                return None, None
+            final_model = model or default_model
+            return (_to_async_client(client, final_model) if async_mode else (client, final_model))
+
+        if provider == "vertex-ai":
+            client, default_model = _try_vertex()
+            if client is None:
+                logger.warning("resolve_provider_client: vertex-ai requested but no GCP credentials found (set VERTEX_PROJECT)")
                 return None, None
             final_model = model or default_model
             return (_to_async_client(client, final_model) if async_mode else (client, final_model))
