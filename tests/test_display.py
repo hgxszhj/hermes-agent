@@ -1,7 +1,15 @@
 """Tests for agent/display.py — build_tool_preview()."""
 
 import pytest
-from agent.display import build_tool_preview
+from unittest.mock import MagicMock, patch
+
+from agent.display import (
+    build_tool_preview,
+    capture_local_edit_snapshot,
+    extract_edit_diff,
+    _render_inline_unified_diff,
+    render_edit_diff_with_delta,
+)
 
 
 class TestBuildToolPreview:
@@ -83,3 +91,160 @@ class TestBuildToolPreview:
         assert build_tool_preview("terminal", 0) is None
         assert build_tool_preview("terminal", "") is None
         assert build_tool_preview("terminal", []) is None
+
+
+class TestEditDiffPreview:
+    def test_extract_edit_diff_for_patch(self):
+        diff = extract_edit_diff("patch", '{"success": true, "diff": "--- a/x\\n+++ b/x\\n"}')
+        assert diff is not None
+        assert "+++ b/x" in diff
+
+    def test_render_inline_unified_diff_colors_added_and_removed_lines(self):
+        rendered = _render_inline_unified_diff(
+            "--- a/cli.py\n"
+            "+++ b/cli.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-old line\n"
+            "+new line\n"
+            " context\n"
+        )
+
+        assert "a/cli.py" in rendered[0]
+        assert "b/cli.py" in rendered[0]
+        assert any("old line" in line for line in rendered)
+        assert any("new line" in line for line in rendered)
+        assert any("48;2;" in line for line in rendered)
+
+    def test_extract_edit_diff_ignores_non_edit_tools(self):
+        assert extract_edit_diff("write_file", '{"diff": "--- a\\n+++ b\\n"}') is None
+
+    def test_extract_edit_diff_uses_local_snapshot_for_write_file(self, tmp_path):
+        target = tmp_path / "note.txt"
+        target.write_text("old\\n", encoding="utf-8")
+
+        snapshot = capture_local_edit_snapshot("write_file", {"path": str(target)})
+
+        target.write_text("new\\n", encoding="utf-8")
+
+        diff = extract_edit_diff(
+            "write_file",
+            '{"bytes_written": 4}',
+            function_args={"path": str(target)},
+            snapshot=snapshot,
+        )
+
+        assert diff is not None
+        assert "--- a/" in diff
+        assert "+++ b/" in diff
+        assert "-old" in diff
+        assert "+new" in diff
+
+    def test_extract_edit_diff_uses_local_snapshot_for_skill_manage_patch(self, tmp_path, monkeypatch):
+        skill_dir = tmp_path / "teknium-dev"
+        skill_dir.mkdir()
+        skill_file = skill_dir / "SKILL.md"
+        skill_file.write_text("---\\nname: test\\n---\\nold\\n", encoding="utf-8")
+
+        monkeypatch.setattr(
+            "tools.skill_manager_tool._find_skill",
+            lambda name: {"path": skill_dir} if name == "teknium-dev" else None,
+        )
+
+        args = {"action": "patch", "name": "teknium-dev"}
+        snapshot = capture_local_edit_snapshot("skill_manage", args)
+
+        skill_file.write_text("---\\nname: test\\n---\\nnew\\n", encoding="utf-8")
+
+        diff = extract_edit_diff(
+            "skill_manage",
+            '{"success": true, "message": "patched"}',
+            function_args=args,
+            snapshot=snapshot,
+        )
+
+        assert diff is not None
+        assert "SKILL.md" in diff
+        assert "old" in diff
+        assert "new" in diff
+
+    def test_extract_edit_diff_uses_local_snapshot_for_skill_manage_delete(self, tmp_path, monkeypatch):
+        skill_dir = tmp_path / "teknium-dev"
+        references_dir = skill_dir / "references"
+        references_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text("---\\nname: test\\n---\\nbody\\n", encoding="utf-8")
+        (references_dir / "notes.md").write_text("notes\\n", encoding="utf-8")
+
+        monkeypatch.setattr(
+            "tools.skill_manager_tool._find_skill",
+            lambda name: {"path": skill_dir} if name == "teknium-dev" else None,
+        )
+
+        args = {"action": "delete", "name": "teknium-dev"}
+        snapshot = capture_local_edit_snapshot("skill_manage", args)
+
+        for path in sorted(skill_dir.rglob("*"), reverse=True):
+            if path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                path.rmdir()
+
+        diff = extract_edit_diff(
+            "skill_manage",
+            '{"success": true, "message": "deleted"}',
+            function_args=args,
+            snapshot=snapshot,
+        )
+
+        assert diff is not None
+        assert "SKILL.md" in diff
+        assert "references/notes.md" in diff
+
+    def test_render_edit_diff_with_delta_invokes_pager(self, monkeypatch):
+        printer = MagicMock()
+
+        rendered = render_edit_diff_with_delta(
+            "patch",
+            '{"diff": "--- a/x\\n+++ b/x\\n@@ -1 +1 @@\\n-old\\n+new\\n"}',
+            print_fn=printer,
+        )
+
+        assert rendered is True
+        assert printer.call_count >= 2
+        calls = [call.args[0] for call in printer.call_args_list]
+        assert any("a/x" in line and "b/x" in line for line in calls)
+        assert any("old" in line for line in calls)
+        assert any("new" in line for line in calls)
+
+    def test_render_edit_diff_with_delta_skips_without_diff(self, monkeypatch):
+        rendered = render_edit_diff_with_delta(
+            "patch",
+            '{"success": true}',
+        )
+
+        assert rendered is False
+
+    def test_render_edit_diff_with_delta_falls_back_to_plain_diff_when_missing(self, monkeypatch):
+        printer = MagicMock()
+
+        rendered = render_edit_diff_with_delta(
+            "patch",
+            '{"diff": "--- a/x\\n+++ b/x\\n"}',
+            print_fn=printer,
+        )
+
+        assert rendered is True
+        assert printer.call_count >= 2
+
+    def test_render_edit_diff_with_delta_handles_inline_renderer_errors(self, monkeypatch):
+        printer = MagicMock()
+
+        monkeypatch.setattr("agent.display._render_inline_unified_diff", MagicMock(side_effect=RuntimeError("boom")))
+
+        rendered = render_edit_diff_with_delta(
+            "patch",
+            '{"diff": "--- a/x\\n+++ b/x\\n"}',
+            print_fn=printer,
+        )
+
+        assert rendered is False
+        assert printer.call_count == 0
