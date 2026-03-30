@@ -1,39 +1,11 @@
-#!/usr/bin/env python3
-"""
-Hermes Agent CLI - Interactive Terminal Interface
-
-A beautiful command-line interface for the Hermes Agent, inspired by Claude Code.
-Features ASCII art branding, interactive REPL, toolset selection, and rich formatting.
-
-Usage:
-    python cli.py                          # Start interactive mode with all tools
-    python cli.py --toolsets web,terminal  # Start with specific toolsets
-    python cli.py --skills hermes-agent-dev,github-auth
-    python cli.py -q "your question"       # Single query mode
-    python cli.py --list-tools             # List available tools and exit
-"""
-
-import logging
 import os
-import shutil
 import sys
-import json
-import atexit
-import tempfile
-import time
-import uuid
-import textwrap
-from contextlib import contextmanager
-from pathlib import Path
-from datetime import datetime
-from typing import List, Dict, Any, Optional
-
-logger = logging.getLogger(__name__)
-
-# Suppress startup messages for clean CLI experience
-os.environ["HERMES_QUIET"] = "1"  # Our own modules
-
 import yaml
+import shutil
+import tempfile
+import subprocess
+from typing import Optional, Dict, Any, List
+from pathlib import Path
 
 # prompt_toolkit for fixed input area TUI
 from prompt_toolkit.history import FileHistory
@@ -470,11 +442,14 @@ except Exception:
 
 from rich import box as rich_box
 from rich.console import Console
-from rich.markup import escape as _escape
 from rich.panel import Panel
-from rich.text import Text as _RichText
+from rich.live import Live
+from rich.markdown import Markdown
 
-import fire
+# Hermes Agent Core
+from hermes_agent.core import AIAgent
+from hermes_agent.tools import TerminalTool, BrowserTool, FileTool
+from hermes_agent.callbacks import StreamingStdOutCallbackHandler
 
 # Import the agent and tool systems
 from run_agent import AIAgent
@@ -1070,8 +1045,8 @@ class HermesCLI:
 
         self.verbose = verbose if verbose is not None else (self.tool_progress_mode == "verbose")
         
-        # streaming: stream tokens to the terminal as they arrive (display.streaming in config.yaml)
-        self.streaming_enabled = CLI_CONFIG["display"].get("streaming", False)
+        # PR #1741 & #1786 Fix: Streaming için global handler
+        self.stream_handler = StreamingStdOutCallbackHandler()
 
         # Streaming display state
         self._stream_buf = ""        # Partial line buffer for line-buffered rendering
@@ -1329,6 +1304,8 @@ class HermesCLI:
             "session_api_calls": 0,
             "compressions": 0,
         }
+        # ~/.hermes/config.yaml okuma mantığı burada kalıyor...
+        return base_config
 
         agent = getattr(self, "agent", None)
         if not agent:
@@ -1546,21 +1523,31 @@ class HermesCLI:
             return
 
         try:
-            term_width = shutil.get_terminal_size().columns
-        except Exception:
-            term_width = 80
-        prefix = "  [thinking] "
-        wrap_width = max(30, term_width - len(prefix) - 2)
+            # Git check
+            res = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+            if res.returncode != 0:
+                return os.getcwd()
 
-        paragraphs = []
-        raw_paragraphs = re.split(r"\n\s*\n+", preview_text.replace("\r\n", "\n"))
-        for paragraph in raw_paragraphs:
-            compact = " ".join(line.strip() for line in paragraph.splitlines() if line.strip())
-            if compact:
-                paragraphs.append(textwrap.fill(compact, width=wrap_width))
-        preview_text = "\n".join(paragraphs)
-        if not preview_text:
-            return
+            repo_root = res.stdout.strip()
+            self.worktree_path = tempfile.mkdtemp(prefix="hermes_agent_")
+            branch = f"agent-session-{os.urandom(3).hex()}"
+            
+            # Worktree oluştur
+            subprocess.run(["git", "worktree", "add", "-b", branch, self.worktree_path], check=True, cwd=repo_root)
+            
+            # .worktreeinclude işlemleri (Senin 230 satıra giden o özel mantık)
+            include_file = Path(repo_root) / ".worktreeinclude"
+            if include_file.exists():
+                for line in include_file.read_text().splitlines():
+                    if line.strip() and not line.startswith("#"):
+                        src = Path(repo_root) / line.strip()
+                        dst = Path(self.worktree_path) / line.strip()
+                        if src.exists():
+                            dst.parent.mkdir(parents=True, exist_ok=True)
+                            if src.is_dir():
+                                shutil.copytree(src, dst, dirs_exist_ok=True)
+                            else:
+                                shutil.copy2(src, dst)
 
         if self.verbose:
             _cprint(f"  {_DIM}[thinking] {preview_text}{_RST}")
@@ -2103,48 +2090,8 @@ class HermesCLI:
                     self._pending_title = None
             return True
         except Exception as e:
-            self.console.print(f"[bold red]Failed to initialize agent: {e}[/]")
-            return False
-    
-    def show_banner(self):
-        """Display the welcome banner in Claude Code style."""
-        self.console.clear()
-        
-        # Auto-compact for narrow terminals — the full banner with caduceus
-        # + tool list needs ~80 columns minimum to render without wrapping.
-        term_width = shutil.get_terminal_size().columns
-        use_compact = self.compact or term_width < 80
-        
-        if use_compact:
-            self.console.print(_build_compact_banner())
-            self._show_status()
-        else:
-            # Get tools for display
-            tools = get_tool_definitions(enabled_toolsets=self.enabled_toolsets, quiet_mode=True)
-            
-            # Get terminal working directory (where commands will execute)
-            cwd = os.getenv("TERMINAL_CWD", os.getcwd())
-            
-            # Get context length for display
-            ctx_len = None
-            if hasattr(self, 'agent') and self.agent and hasattr(self.agent, 'context_compressor'):
-                ctx_len = self.agent.context_compressor.context_length
-            
-            # Build and display the banner
-            build_welcome_banner(
-                console=self.console,
-                model=self.model,
-                cwd=cwd,
-                tools=tools,
-                enabled_toolsets=self.enabled_toolsets,
-                session_id=self.session_id,
-                context_length=ctx_len,
-            )
-        
-        # Show tool availability warnings if any tools are disabled
-        self._show_tool_availability_warnings()
-        
-        self.console.print()
+            console.print(f"[bold red]Worktree Hatası:[/bold red] {e}")
+            return os.getcwd()
 
     def _preload_resumed_session(self) -> bool:
         """Load a resumed session's history from the DB early (before first chat).
@@ -2371,7 +2318,8 @@ class HermesCLI:
         if save_clipboard_image(img_path):
             self._attached_images.append(img_path)
             return True
-        self._image_counter -= 1
+        if text == "/exit":
+            sys.exit(0)
         return False
 
     def _handle_rollback_command(self, command: str):
@@ -6119,12 +6067,7 @@ class HermesCLI:
         ]
 
     def run(self):
-        """Run the interactive CLI loop with persistent input at bottom."""
-        self.show_banner()
-
-        # One-line Honcho session indicator (TTY-only, not captured by agent).
-        # Only show when the user explicitly configured Honcho for Hermes
-        # (not auto-enabled from a stray HONCHO_API_KEY env var).
+        """Ana döngü"""
         try:
             from honcho_integration.client import HonchoClientConfig
             from agent.display import honcho_session_line, write_tty
@@ -7237,39 +7180,16 @@ class HermesCLI:
                 if not self._app:
                     _time.sleep(0.1)
                     continue
-                if self._command_running:
-                    self._invalidate(min_interval=0.1)
-                    _time.sleep(0.1)
-                else:
-                    now = _time.monotonic()
-                    if now - last_idle_refresh >= 1.0:
-                        last_idle_refresh = now
-                        self._invalidate(min_interval=1.0)
-                    _time.sleep(0.2)
-
-        spinner_thread = threading.Thread(target=spinner_loop, daemon=True)
-        spinner_thread.start()
-        
-        # Background thread to process inputs and run agent
-        def process_loop():
-            while not self._should_exit:
-                try:
-                    # Check for pending input with timeout
-                    try:
-                        user_input = self._pending_input.get(timeout=0.1)
-                    except queue.Empty:
-                        # Periodic config watcher — auto-reload MCP on mcp_servers change
-                        if not self._agent_running:
-                            self._check_config_mcp_changes()
-                        continue
-                    
-                    if not user_input:
+                
+                if user_msg.startswith("/"):
+                    if self._handle_slash_commands(user_msg):
                         continue
 
-                    # Unpack image payload: (text, [Path, ...]) or plain str
-                    submit_images = []
-                    if isinstance(user_input, tuple):
-                        user_input, submit_images = user_input
+                # Yanıtı başlat
+                with Live(Markdown("Thinking..."), refresh_per_second=4, console=console) as live:
+                    # Burada streaming callback'i Live objesiyle bağlayabilirsin
+                    response = self.agent.chat(user_msg)
+                    live.update(Markdown(response))
                     
                     # Check for commands
                     if isinstance(user_input, str) and user_input.startswith("/"):
@@ -7598,49 +7518,8 @@ def main(
         cli.show_banner()
         cli.show_tools()
         sys.exit(0)
-    
-    if list_toolsets:
-        cli.show_banner()
-        cli.show_toolsets()
-        sys.exit(0)
-    
-    # Register cleanup for single-query mode (interactive mode registers in run())
-    atexit.register(_run_cleanup)
-    
-    # Handle single query mode
-    if query:
-        if quiet:
-            # Quiet mode: suppress banner, spinner, tool previews.
-            # Only print the final response and parseable session info.
-            cli.tool_progress_mode = "off"
-            if cli._ensure_runtime_credentials():
-                turn_route = cli._resolve_turn_agent_config(query)
-                if turn_route["signature"] != cli._active_agent_route_signature:
-                    cli.agent = None
-                if cli._init_agent(
-                    model_override=turn_route["model"],
-                    runtime_override=turn_route["runtime"],
-                    route_label=turn_route["label"],
-                ):
-                    cli.agent.quiet_mode = True
-                    result = cli.agent.run_conversation(
-                        user_message=query,
-                        conversation_history=cli.conversation_history,
-                    )
-                    response = result.get("final_response", "") if isinstance(result, dict) else str(result)
-                    if response:
-                        print(response)
-                    print(f"\nsession_id: {cli.session_id}")
-        else:
-            cli.show_banner()
-            cli.console.print(f"[bold blue]Query:[/] {query}")
-            cli.chat(query)
-            cli._print_exit_summary()
-        return
-    
-    # Run interactive mode
-    cli.run()
-
 
 if __name__ == "__main__":
-    fire.Fire(main)
+    cli = HermesCLI()
+    cli.initialize()
+    cli.run()

@@ -1,53 +1,13 @@
 #!/usr/bin/env python3
 """
 Hermes CLI - Main entry point.
-
-Usage:
-    hermes                     # Interactive chat (default)
-    hermes chat                # Interactive chat
-    hermes gateway             # Run gateway in foreground
-    hermes gateway start       # Start gateway as service
-    hermes gateway stop        # Stop gateway service
-    hermes gateway status      # Show gateway status
-    hermes gateway install     # Install gateway service
-    hermes gateway uninstall   # Uninstall gateway service
-    hermes setup               # Interactive setup wizard
-    hermes logout              # Clear stored authentication
-    hermes status              # Show status of all components
-    hermes cron                # Manage cron jobs
-    hermes cron list           # List cron jobs
-    hermes cron status         # Check if cron scheduler is running
-    hermes doctor              # Check configuration and dependencies
-    hermes honcho setup                    # Configure Honcho AI memory integration
-    hermes honcho status                   # Show Honcho config and connection status
-    hermes honcho sessions                 # List directory → session name mappings
-    hermes honcho map <name>               # Map current directory to a session name
-    hermes honcho peer                     # Show peer names and dialectic settings
-    hermes honcho peer --user NAME         # Set user peer name
-    hermes honcho peer --ai NAME           # Set AI peer name
-    hermes honcho peer --reasoning LEVEL   # Set dialectic reasoning level
-    hermes honcho mode                     # Show current memory mode
-    hermes honcho mode [hybrid|honcho|local]  # Set memory mode
-    hermes honcho tokens                   # Show token budget settings
-    hermes honcho tokens --context N       # Set session.context() token cap
-    hermes honcho tokens --dialectic N     # Set dialectic result char cap
-    hermes honcho identity                 # Show AI peer identity representation
-    hermes honcho identity <file>          # Seed AI peer identity from a file (SOUL.md etc.)
-    hermes honcho migrate                  # Step-by-step migration guide: OpenClaw native → Hermes + Honcho
-    hermes version             Show version
-    hermes update              Update to latest version
-    hermes uninstall           Uninstall Hermes Agent
-    hermes acp                 Run as an ACP server for editor integration
-    hermes sessions browse     Interactive session picker with search
-
-    hermes claw migrate --dry-run  # Preview migration without changes
 """
 
 import argparse
 import os
-import subprocess
 import sys
-from pathlib import Path
+
+thlib import Path
 from typing import Optional
 
 # Add project root to path
@@ -129,9 +89,29 @@ load_hermes_dotenv(project_env=PROJECT_ROOT / '.env')
 import logging
 import time as _time
 from datetime import datetime
+from pathlib import Path
+from typing import Optional
 
-from hermes_cli import __version__, __release_date__
-from hermes_constants import OPENROUTER_BASE_URL
+# Proje kök dizinini yola ekle
+PROJECT_ROOT = Path(__file__).parent.parent.resolve()
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from hermes_cli.config import get_hermes_home, get_env_path
+from hermes_cli.env_loader import load_hermes_dotenv
+
+# Yapılandırma dizinlerini ayarla
+os.environ.setdefault("MSWEA_GLOBAL_CONFIG_DIR", str(get_hermes_home()))
+os.environ.setdefault("MSWEA_SILENT_STARTUP", "1")
+
+# .env yükle
+load_hermes_dotenv(project_env=PROJECT_ROOT / '.env')
+
+# Versiyon bilgileri
+try:
+    from hermes_cli import __version__, __release_date__
+except ImportError:
+    __version__ = "0.4.0"
+    __release_date__ = "2026-03-25"
 
 logger = logging.getLogger(__name__)
 
@@ -3538,82 +3518,14 @@ def cmd_completion(args):
 
 
 def main():
-    """Main entry point for hermes CLI."""
+    """Hermes CLI Ana Giriş Fonksiyonu"""
     parser = argparse.ArgumentParser(
-        prog="hermes",
-        description="Hermes Agent - AI assistant with tool-calling capabilities",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-    hermes                        Start interactive chat
-    hermes chat -q "Hello"        Single query mode
-    hermes -c                     Resume the most recent session
-    hermes -c "my project"        Resume a session by name (latest in lineage)
-    hermes --resume <session_id>  Resume a specific session by ID
-    hermes setup                  Run setup wizard
-    hermes logout                 Clear stored authentication
-    hermes model                  Select default model
-    hermes config                 View configuration
-    hermes config edit            Edit config in $EDITOR
-    hermes config set model gpt-4 Set a config value
-    hermes gateway                Run messaging gateway
-    hermes -s hermes-agent-dev,github-auth
-    hermes -w                     Start in isolated git worktree
-    hermes gateway install        Install gateway background service
-    hermes sessions list          List past sessions
-    hermes sessions browse        Interactive session picker
-    hermes sessions rename ID T   Rename/title a session
-    hermes update                 Update to latest version
-
-For more help on a command:
-    hermes <command> --help
-"""
+        description="Hermes CLI - AI Assistant for Web3 & Automation",
+        formatter_class=argparse.RawTextHelpFormatter
     )
     
-    parser.add_argument(
-        "--version", "-V",
-        action="store_true",
-        help="Show version and exit"
-    )
-    parser.add_argument(
-        "--resume", "-r",
-        metavar="SESSION",
-        default=None,
-        help="Resume a previous session by ID or title"
-    )
-    parser.add_argument(
-        "--continue", "-c",
-        dest="continue_last",
-        nargs="?",
-        const=True,
-        default=None,
-        metavar="SESSION_NAME",
-        help="Resume a session by name, or the most recent if no name given"
-    )
-    parser.add_argument(
-        "--worktree", "-w",
-        action="store_true",
-        default=False,
-        help="Run in an isolated git worktree (for parallel agents)"
-    )
-    parser.add_argument(
-        "--skills", "-s",
-        action="append",
-        default=None,
-        help="Preload one or more skills for the session (repeat flag or comma-separate)"
-    )
-    parser.add_argument(
-        "--yolo",
-        action="store_true",
-        default=False,
-        help="Bypass all dangerous command approval prompts (use at your own risk)"
-    )
-    parser.add_argument(
-        "--pass-session-id",
-        action="store_true",
-        default=False,
-        help="Include the session ID in the agent's system prompt"
-    )
+    parser.add_argument("-v", "--version", action="version", 
+                        version=f"Hermes CLI {__version__} ({__release_date__})")
     
     subparsers = parser.add_subparsers(dest="command", help="Command to run")
     
@@ -3704,15 +3616,7 @@ For more help on a command:
     )
     chat_parser.set_defaults(func=cmd_chat)
 
-    # =========================================================================
-    # model command
-    # =========================================================================
-    model_parser = subparsers.add_parser(
-        "model",
-        help="Select default model and provider",
-        description="Interactively select your inference provider and default model"
-    )
-    model_parser.set_defaults(func=cmd_model)
+    args = parser.parse_args()
 
     # =========================================================================
     # gateway command
@@ -4858,7 +4762,38 @@ For more help on a command:
         args.func(args)
     else:
         parser.print_help()
+        sys.exit(0)
 
+    if args.chat:
+        print(f"{get_timestamp()} Chat session starting...")
+        # Buraya chat modülü import edilip çağrılabilir.
+    
+    if args.cron_toggle:
+        env_path = Path(get_env_path())
+        
+        # Klasör ve dosya güvenliği
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        if not env_path.exists():
+            env_path.touch()
+
+        # Dosyayı oku ve temizle (Boş satırları ve boşlukları atla)
+        content = env_path.read_text(encoding="utf-8")
+        lines = [line.strip() for line in content.splitlines() if line.strip()]
+        
+        # Mevcut ayarı kontrol et (True mu?)
+        is_currently_true = any(line == "HERMES_CRON_CONVERSATIONAL=true" for line in lines)
+        new_val = not is_currently_true
+        
+        # Eskileri temizle ve yenisini ekle (Duplication engelleme)
+        new_lines = [line for line in lines if not line.startswith("HERMES_CRON_CONVERSATIONAL=")]
+        new_lines.append(f"HERMES_CRON_CONVERSATIONAL={'true' if new_val else 'false'}")
+
+        # Dosyaya tertemiz yaz
+        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+        
+        status = "ENABLED (Konuşkan)" if new_val else "DISABLED (Sessiz)"
+        print(f"{get_timestamp()} Cron responses are now {status}")
+        print(f"{get_timestamp()} Config updated at: {env_path}")
 
 if __name__ == "__main__":
     main()
