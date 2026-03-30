@@ -149,6 +149,7 @@ def _deliver_result(job: dict, content: str) -> None:
         "feishu": Platform.FEISHU,
         "email": Platform.EMAIL,
         "sms": Platform.SMS,
+        "imessage": Platform.IMESSAGE,
     }
     platform = platform_map.get(platform_name.lower())
     if not platform:
