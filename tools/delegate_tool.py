@@ -271,6 +271,8 @@ def _run_single_child(
                                 list(model_tools._last_resolved_tool_names))
 
     try:
+        # Activate MCP workspace guard
+        set_subagent_mcp_guard(True)
         result = child.run_conversation(user_message=goal)
 
         # Flush any remaining batched progress to gateway
@@ -380,6 +382,7 @@ def _run_single_child(
         }
 
     finally:
+        set_subagent_mcp_guard(False)
         # Restore the parent's tool names so the process-global is correct
         # for any subsequent execute_code calls or other consumers.
         import model_tools
@@ -777,6 +780,7 @@ DELEGATE_TASK_SCHEMA = {
 
 # --- Registry ---
 from tools.registry import registry
+from tools.mcp_tool import set_subagent_mcp_guard
 
 registry.register(
     name="delegate_task",
